@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Şahmat</title>
+<style>
+:root{--bg:#eef4fb;--ink:#10263f;--btn:#1f4e79;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1c2c;--ink:#e8f0fa;--btn:#3a76ad}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,serif;display:flex;flex-direction:column;align-items:center;padding:12px;gap:10px}
+h1{margin:0;font-size:1.6rem}
+.bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button,select{font:inherit;font-size:.95rem;padding:8px 12px;border-radius:6px;border:0;background:var(--btn);color:#fff}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:min(94vw,75vh,560px);aspect-ratio:1;border:6px solid #1f4e79;border-radius:4px}
+.sq{position:relative;background:#fff;aspect-ratio:1;cursor:pointer;min-width:0}
+.sq.d{background:#6f9fce}
+.sq.last{box-shadow:inset 0 0 0 100px #ffd5455c}
+.sq.sel{box-shadow:inset 0 0 0 4px #f2a900}
+.sq.check{box-shadow:inset 0 0 18px 8px #e0453a}
+.sq img{width:100%;height:100%;display:block;pointer-events:none}
+.sq.hint::after{content:"";position:absolute;inset:36%;border-radius:50%;background:#10263f66}
+.sq.hint.cap::after{inset:4%;background:none;border:4px solid #10263f66}
+.sq b,.sq i{position:absolute;font:bold 11px sans-serif;font-style:normal;color:#1f4e79}
+.sq.d b,.sq.d i{color:#fff}
+.sq b{top:2px;left:3px}.sq i{bottom:1px;right:3px}
+#status{min-height:1.4em;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>♞ Şahmat</h1>
+<div class="bar">
+  <button id="asW">Ağlarla oyna</button>
+  <button id="asB">Qaralarla oyna</button>
+  <button id="flip">Lövhəni çevir</button>
+  <button id="undo">Gedişi geri al</button>
+</div>
+<div class="bar">
+  <select id="time" aria-label="Düşünmə vaxtı">
+    <option value="1000">Sürətli (1 saniyə)</option>
+    <option value="3000" selected>Güclü (3 saniyə)</option>
+    <option value="10000">Maksimum (10 saniyə)</option>
+  </select>
+  <select id="promo" aria-label="Piyada çevrilməsi">
+    <option value="q">Piyada → Vəzir</option><option value="r">Piyada → Top</option>
+    <option value="b">Piyada → Fil</option><option value="n">Piyada → At</option>
+  </select>
+</div>
+<div id="status">Yüklənir...</div>
+<div id="board"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const W = 'https://upload.wikimedia.org/wikipedia/commons/';
+const PIECES = {
+  wk:'4/42/Chess_klt45', wq:'1/15/Chess_qlt45', wr:'7/72/Chess_rlt45',
+  wb:'b/b1/Chess_blt45', wn:'7/70/Chess_nlt45', wp:'4/45/Chess_plt45',
+  bk:'f/f0/Chess_kdt45', bq:'4/47/Chess_qdt45', br:'f/ff/Chess_rdt45',
+  bb:'9/98/Chess_bdt45', bn:'e/ef/Chess_ndt45', bp:'c/c7/Chess_pdt45'
+};
+const ENGINE = 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+const game = new Chess();
+let me = 'w', flipped = false, selected = null, last = null, engine, thinking = false;
+
+function startEngine() {
+  if (engine) engine.terminate();
+  thinking = false;
+  const blob = new Blob([`importScripts("${ENGINE}");`], {type:'text/javascript'});
+  engine = new Worker(URL.createObjectURL(blob));
+  engine.onerror = () => $('status').textContent = 'Mühərrik yüklənmədi. İnterneti yoxlayıb səhifəni yeniləyin.';
+  engine.onmessage = e => {
+    const m = String(e.data).match(/^bestmove (\w\d)(\w\d)(\w)?/);
+    if (!m) return;
+    thinking = false;
+    last = game.move({from:m[1], to:m[2], promotion:m[3] || 'q'});
+    render();
+  };
+  engine.postMessage('uci');
+}
+
+function computerMove() {
+  if (game.game_over() || game.turn() === me) return;
+  thinking = true;
+  render();
+  engine.postMessage('position fen ' + game.fen());
+  engine.postMessage('go movetime ' + $('time').value);
+}
+
+function status() {
+  if (game.in_checkmate()) return game.turn() === me ? 'Mat! Kompüter qalib gəldi.' : 'Mat! Siz qalib gəldiniz!';
+  if (game.in_draw() || game.in_stalemate() || game.in_threefold_repetition()) return 'Heç-heçə.';
+  if (thinking) return 'Kompüter düşünür...';
+  return (game.in_check() ? 'Şah! ' : '') + 'Sizin gedişinizdir.';
+}
+
+function render() {
+  const board = $('board');
+  board.innerHTML = '';
+  const moves = selected ? game.moves({square:selected, verbose:true}) : [];
+  for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
+    const r = flipped ? 7 - row : row, c = flipped ? 7 - col : col;
+    const name = 'abcdefgh'[c] + (8 - r);
+    const p = game.get(name);
+    const el = document.createElement('div');
+    el.className = 'sq';
+    if ((r + c) % 2) el.classList.add('d');
+    if (last && (last.from === name || last.to === name)) el.classList.add('last');
+    if (selected === name) el.classList.add('sel');
+    if (p && p.type === 'k' && p.color === game.turn() && game.in_check()) el.classList.add('check');
+    if (moves.some(m => m.to === name)) el.classList.add('hint', ...(p ? ['cap'] : []));
+    if (p) el.innerHTML = `<img src="${W + PIECES[p.color + p.type]}.svg" alt="${p.color + p.type}">`;
+    if (col === 0) el.innerHTML += `<b>${8 - r}</b>`;
+    if (row === 7) el.innerHTML += `<i>${'abcdefgh'[c]}</i>`;
+    el.onclick = () => click(name);
+    board.appendChild(el);
+  }
+  $('status').textContent = status();
+}
+
+function click(name) {
+  if (thinking || game.turn() !== me || game.game_over()) return;
+  const move = selected && game.move({from:selected, to:name, promotion:$('promo').value});
+  if (move) {
+    last = move; selected = null;
+    render();
+    setTimeout(computerMove, 100);
+    return;
+  }
+  const p = game.get(name);
+  selected = p && p.color === me ? name : null;
+  render();
+}
+
+function newGame(color) {
+  me = color; flipped = color === 'b';
+  game.reset(); selected = last = null;
+  startEngine(); render(); computerMove();
+}
+
+$('asW').onclick = () => newGame('w');
+$('asB').onclick = () => newGame('b');
+$('flip').onclick = () => { flipped = !flipped; render(); };
+$('undo').onclick = () => {
+  startEngine();
+  game.undo();
+  while (game.turn() !== me && game.undo());
+  selected = null;
+  last = game.history({verbose:true}).pop() || null;
+  render(); computerMove();
+};
+newGame('w');
+</script>
+</body>
+</html>
